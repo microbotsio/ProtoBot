@@ -629,10 +629,30 @@ bool ProtoBot::Run(uint8_t loop_timer) {
 }
 
 
+// Balancing with velocity feedback and a self-learning balance point.
+// There are no wheel encoders, so wheel speed is estimated from the motor duty
+// actually applied (first-order lag BAL_TAU). The lean target is moved:
+//   - by BAL_KV * speed: lean against the current motion, so the robot does
+//     not run away until the motors saturate and it falls
+//   - by a learned offset (integral of speed, BAL_KA): finds the real balance
+//     point when the centre of mass is not exactly above the axle (bigger
+//     battery, add-on parts, ...). Learned per side, kept until power off.
+// Together this is state feedback on pitch, pitch rate, velocity and position.
+// The pitch integral (Ki) is off: it would hold the fixed 90/270 target that the
+// learned offset moves away from.
+#define BAL_KV 10.0f       // degrees of lean per unit of estimated speed (-1..1)
+#define BAL_KA 10.0f       // learning rate: degrees per second per unit speed
+#define BAL_TAU 0.15f      // motor + wheel response time, seconds
+#define BAL_ADAPT_MAX 25.0f
+
 void ProtoBot::BalanceHandler(bool side) {
-  _Kd = 20;
+  _Kd = 10;
   _Kp = 3.0;
-  _Ki = 0.7;
+  _Ki = 0.0;
+
+  static float speed_est = 0.0f;       // estimated wheel speed, -1..1
+  static float applied = 0.0f;         // signed duty sent in the previous loop
+  static float adapt[2] = { 0.0f, 0.0f };  // learned balance offset per side
 
   float gyro_x = 0.0;
   float gyro_y = 0.0;
@@ -645,10 +665,20 @@ void ProtoBot::BalanceHandler(bool side) {
   HeadingHandler();
   myCodeCell.Motion_GyroRead(gyro_x, gyro_y, gyro_z);
 
+  float dt = deltaTime;
+  if ((dt <= 0.0f) || (dt > 0.1f)) {  // first loop of a new balancing session
+    dt = 0.0f;
+    speed_est = 0.0f;
+    applied = 0.0f;
+  }
+  speed_est += (applied - speed_est) * constrain(dt / BAL_TAU, 0.0f, 1.0f);
+  float &offset = adapt[side ? 1 : 0];
+  offset = constrain(offset + (BAL_KA * speed_est * dt), -BAL_ADAPT_MAX, BAL_ADAPT_MAX);
+
   if (side) {
-    _error = 270 - _pitch;
+    _error = (270 + offset + (BAL_KV * speed_est)) - _pitch;
   } else {
-    _error = 90 - _pitch;
+    _error = (90 + offset + (BAL_KV * speed_est)) - _pitch;
   }
 
   // Accumulate only when I is enabled.
@@ -680,6 +710,7 @@ void ProtoBot::BalanceHandler(bool side) {
 
   myCodeCell.Drive1.Drive(_motor1_dir, motor_duty);
   myCodeCell.Drive2.Drive(_motor2_dir, motor_duty);
+  applied = (_motor1_dir ? 1.0f : -1.0f) * ((float)motor_duty / 100.0f);
 
   myEyeLight.show_Default(((motor_duty / 3) + 10), 0xff, 0x66, 0x0);
 
