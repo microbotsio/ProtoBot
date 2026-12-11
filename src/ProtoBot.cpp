@@ -637,6 +637,9 @@ bool ProtoBot::Run(uint8_t loop_timer) {
 //   - by a learned offset (integral of speed, BAL_KA): finds the real balance
 //     point when the centre of mass is not exactly above the axle (bigger
 //     battery, add-on parts, ...). Learned per side, kept until power off.
+//     Anti-windup: it only learns while balancing calmly (small error, motors
+//     not at full power), so falls, pick-ups and stalls against a wall, where
+//     the wheels spin without the robot moving, are not learned.
 // Together this is state feedback on pitch, pitch rate, velocity and position.
 // The pitch integral (Ki) is off: it would hold the fixed 90/270 target that the
 // learned offset moves away from.
@@ -644,6 +647,7 @@ bool ProtoBot::Run(uint8_t loop_timer) {
 #define BAL_KA 10.0f       // learning rate: degrees per second per unit speed
 #define BAL_TAU 0.15f      // motor + wheel response time, seconds
 #define BAL_ADAPT_MAX 25.0f
+#define BAL_LEARN_ERR 20.0f  // only learn within this many degrees of the target (must exceed the real offset)
 
 void ProtoBot::BalanceHandler(bool side) {
   _Kd = 10;
@@ -673,7 +677,10 @@ void ProtoBot::BalanceHandler(bool side) {
   }
   speed_est += (applied - speed_est) * constrain(dt / BAL_TAU, 0.0f, 1.0f);
   float &offset = adapt[side ? 1 : 0];
-  offset = constrain(offset + (BAL_KA * speed_est * dt), -BAL_ADAPT_MAX, BAL_ADAPT_MAX);
+  bool calm = (fabsf(_error) < BAL_LEARN_ERR) && (fabsf(applied) < 0.99f);  // previous loop
+  if (calm) {
+    offset = constrain(offset + (BAL_KA * speed_est * dt), -BAL_ADAPT_MAX, BAL_ADAPT_MAX);
+  }
 
   if (side) {
     _error = (270 + offset + (BAL_KV * speed_est)) - _pitch;
