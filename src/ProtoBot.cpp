@@ -640,7 +640,7 @@ bool ProtoBot::Run(uint8_t loop_timer) {
 // Together this is state feedback on pitch, pitch rate, velocity and position.
 // The pitch integral (Ki) is off: it would hold the fixed 90/270 target that the
 // learned offset moves away from.
-#define BAL_KV 10.0f       // degrees of lean per unit of estimated speed (-1..1)
+#define BAL_KV 12.0f       // degrees of lean per unit of estimated speed (-1..1)
 #define BAL_KA 10.0f       // learning rate: degrees per second per unit speed
 #define BAL_TAU 0.15f      // motor + wheel response time, seconds
 #define BAL_ADAPT_MAX 25.0f
